@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Muzykalka" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#12131a</item>
+        <item name="android:statusBarColor">#12131a</item>
+        <item name="android:navigationBarColor">#12131a</item>
+    </style>
+</resources>
