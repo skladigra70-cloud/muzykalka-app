@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
                 if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
             }
         })
-
+WebView.setWebContentsDebuggingEnabled(true)
         webView.loadUrl("https://xn--90ahbj4cas.xn--p1ai/muzykalka/?apk=1")
     }
 
