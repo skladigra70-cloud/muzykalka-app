@@ -12,7 +12,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Музыкалка"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:theme="@style/Theme.AppCompat.NoActionBar"
         android:usesCleartextTraffic="true">
 
         <activity
