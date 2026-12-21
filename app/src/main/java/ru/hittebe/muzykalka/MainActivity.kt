@@ -3,6 +3,7 @@ package ru.hittebe.muzykalka
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -52,13 +55,41 @@ class MainActivity : AppCompatActivity() {
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) {
+        requestBatteryUnrestricted()
+    }
 
     private val stateTicker = object : Runnable {
         override fun run() {
             pushStateToWeb()
             handler.postDelayed(this, 800)
         }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "BatteryLife")
+    private fun requestBatteryUnrestricted() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                try {
+                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun safePlay(p: Player) {
+        if (p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED) {
+            p.prepare()
+        }
+        p.play()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -68,7 +99,11 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                requestBatteryUnrestricted()
             }
+        } else {
+            requestBatteryUnrestricted()
         }
 
         webView = WebView(this)
@@ -122,8 +157,8 @@ class MainActivity : AppCompatActivity() {
                 if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
             }
         })
-WebView.setWebContentsDebuggingEnabled(true)
-        webView.loadUrl("https://xn--90ahbj4cas.xn--p1ai/muzykalka/?apk=1")
+        WebView.setWebContentsDebuggingEnabled(true)
+        webView.loadUrl("https://xn--90ahbj4cas.xn--p1ai")
     }
 
     override fun onStart() {
@@ -195,43 +230,45 @@ WebView.setWebContentsDebuggingEnabled(true)
                     } else if (startId.isNotEmpty() && p.currentMediaItem?.mediaId != startId) {
                         p.seekToDefaultPosition(targetIdx)
                     }
-                    if (autoPlay) p.play()
+                    if (autoPlay) safePlay(p)
                     pushStateToWeb()
                 } catch (_: Exception) {}
             }
         }
 
         @JavascriptInterface
-        fun play() { runOnUiThread { player?.play(); pushStateToWeb() } }
+        fun play() {
+            runOnUiThread {
+                player?.let { safePlay(it) }
+                pushStateToWeb()
+            }
+        }
 
         @JavascriptInterface
         fun pause() { runOnUiThread { player?.pause(); pushStateToWeb() } }
 
         @JavascriptInterface
-        fun stop() { runOnUiThread { player?.pause(); player?.seekTo(0); pushStateToWeb() } }
-
-        @JavascriptInterface
-        fun next() {
-            runOnUiThread {
-                val p = player ?: return@runOnUiThread
-                if (p.hasNextMediaItem()) p.seekToNextMediaItem()
-                p.play()
-                pushStateToWeb()
-            }
-        }
-
-        @JavascriptInterface
-        fun prev() {
-            runOnUiThread {
-                val p = player ?: return@runOnUiThread
-                if (p.currentPosition > 3000) p.seekTo(0)
-                else if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
-                p.play()
-                pushStateToWeb()
-            }
-        }
-
-        @JavascriptInterface
-        fun seekTo(ms: Long) { runOnUiThread { player?.seekTo(ms.coerceAtLeast(0L)); pushStateToWeb() } }
-    }
+fun stop() { runOnUiThread { player?.pause(); player?.seekTo(0); pushStateToWeb() } }
+@JavascriptInterface
+fun next() {
+runOnUiThread {
+val p = player ?: return@runOnUiThread
+if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+safePlay(p)
+pushStateToWeb()
+}
+}
+@JavascriptInterface
+fun prev() {
+runOnUiThread {
+val p = player ?: return@runOnUiThread
+if (p.currentPosition > 3000) p.seekTo(0)
+else if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
+safePlay(p)
+pushStateToWeb()
+}
+}
+@JavascriptInterface
+fun seekTo(ms: Long) { runOnUiThread { player?.seekTo(ms.coerceAtLeast(0L)); pushStateToWeb() } }
+}
 }
