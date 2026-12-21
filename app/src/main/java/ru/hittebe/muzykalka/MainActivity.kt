@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -53,8 +54,8 @@ class MainActivity : AppCompatActivity() {
         fileUploadCallback = null
     }
 
-    private val notifPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
+    private val multiPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
     ) {
         requestBatteryUnrestricted()
     }
@@ -66,7 +67,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled", "BatteryLife")
+    private fun requestAllPermissions() {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            perms.add(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+                perms.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+
+        if (missing.isNotEmpty()) {
+            multiPermLauncher.launch(missing.toTypedArray())
+        } else {
+            requestBatteryUnrestricted()
+        }
+    }
+
+    @SuppressLint("BatteryLife")
     private fun requestBatteryUnrestricted() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -96,15 +123,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                requestBatteryUnrestricted()
-            }
-        } else {
-            requestBatteryUnrestricted()
-        }
+        requestAllPermissions()
 
         webView = WebView(this)
         setContentView(webView)
@@ -158,7 +177,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         WebView.setWebContentsDebuggingEnabled(true)
-        webView.loadUrl("https://xn--90ahbj4cas.xn--p1ai")
+        webView.loadUrl("https://xn--90ahbj4cas.xn--p1ai/muzykalka/?apk=1")
     }
 
     override fun onStart() {
@@ -200,54 +219,91 @@ class MainActivity : AppCompatActivity() {
 
     inner class NativeAudioBridge {
         @JavascriptInterface
-        fun setQueue(jsonQueue: String, startId: String, autoPlay: Boolean) {
-            runOnUiThread {
-                val p = player ?: return@runOnUiThread
-                try {
-                    val arr = JSONArray(jsonQueue)
-                    val items = ArrayList<MediaItem>(arr.length())
-                    var targetIdx = 0
-                    for (i in 0 until arr.length()) {
-                        val o = arr.getJSONObject(i)
-                        val id = o.optString("id")
-                        val title = o.optString("title", "Трек")
-                        val artist = o.optString("artist", "Музыкалка")
-                        val url = o.optString("url")
-                        if (url.isBlank()) continue
-                        if (id == startId) targetIdx = items.size
-                        val meta = MediaMetadata.Builder()
-                            .setTitle(title)
-                            .setArtist(artist)
-                            .setAlbumTitle("Музыкалка")
-                            .build()
-                        items.add(MediaItem.Builder().setMediaId(id).setUri(url).setMediaMetadata(meta).build())
-                    }
-                    val newHash = jsonQueue.hashCode().toString()
-                    if (newHash != lastQueueHash || p.mediaItemCount != items.size) {
-                        lastQueueHash = newHash
-                        p.setMediaItems(items, targetIdx, 0L)
-                        p.prepare()
-                    } else if (startId.isNotEmpty() && p.currentMediaItem?.mediaId != startId) {
-                        p.seekToDefaultPosition(targetIdx)
-                    }
-                    if (autoPlay) safePlay(p)
-                    pushStateToWeb()
-                } catch (_: Exception) {}
-            }
-        }
-
-        @JavascriptInterface
-        fun play() {
-            runOnUiThread {
-                player?.let { safePlay(it) }
-                pushStateToWeb()
-            }
-        }
-
-        @JavascriptInterface
-        fun pause() { runOnUiThread { player?.pause(); pushStateToWeb() } }
-
-        @JavascriptInterface
+        fun getLocalTracks(): String {
+            val arr = JSONArray()
+            try {
+                val projection = arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.DURATION
+                )
+                val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+                contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    null,
+                    "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val title = cursor.getString(titleCol) ?: "Трек"
+                        val artist = cursor.getString(artistCol) ?: "Телефон"
+                        val dur = cursor.getLong(durCol)
+                        val uri = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
+arr.put(JSONObject().apply {
+put("id", "local_$id")
+put("title", title)
+put("artist", artist)
+put("dur", dur)
+put("url", uri)
+})
+}
+}
+} catch (_: Exception) {}
+return arr.toString()
+}
+@JavascriptInterface
+fun setQueue(jsonQueue: String, startId: String, autoPlay: Boolean) {
+runOnUiThread {
+val p = player ?: return@runOnUiThread
+try {
+val arr = JSONArray(jsonQueue)
+val items = ArrayList<MediaItem>(arr.length())
+var targetIdx = 0
+for (i in 0 until arr.length()) {
+val o = arr.getJSONObject(i)
+val id = o.optString("id")
+val title = o.optString("title", "Трек")
+val artist = o.optString("artist", "Музыкалка")
+val url = o.optString("url")
+if (url.isBlank()) continue
+if (id == startId) targetIdx = items.size
+val meta = MediaMetadata.Builder()
+.setTitle(title)
+.setArtist(artist)
+.setAlbumTitle("Музыкалка")
+.build()
+items.add(MediaItem.Builder().setMediaId(id).setUri(url).setMediaMetadata(meta).build())
+}
+val newHash = jsonQueue.hashCode().toString()
+if (newHash != lastQueueHash || p.mediaItemCount != items.size) {
+lastQueueHash = newHash
+p.setMediaItems(items, targetIdx, 0L)
+p.prepare()
+} else if (startId.isNotEmpty() && p.currentMediaItem?.mediaId != startId) {
+p.seekToDefaultPosition(targetIdx)
+}
+if (autoPlay) safePlay(p)
+pushStateToWeb()
+} catch (_: Exception) {}
+}
+}
+@JavascriptInterface
+fun play() {
+runOnUiThread {
+player?.let { safePlay(it) }
+pushStateToWeb()
+}
+}
+@JavascriptInterface
+fun pause() { runOnUiThread { player?.pause(); pushStateToWeb() } }
+@JavascriptInterface
 fun stop() { runOnUiThread { player?.pause(); player?.seekTo(0); pushStateToWeb() } }
 @JavascriptInterface
 fun next() {
